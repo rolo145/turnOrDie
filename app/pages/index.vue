@@ -3,6 +3,7 @@ const nickname = ref('');
 const selectedColor = ref('#4ade80'); // Default green
 const selectedIcon = ref('default');
 const router = useRouter();
+const route = useRoute();
 
 const { iconNames, icons, isLoading } = useHeadIcons();
 const { soundEnabled, enableSound, startMenuBgm, stopMenuBgm } = useSfx();
@@ -21,13 +22,21 @@ const colors = [
 
 function joinGame() {
   if (!nickname.value.trim()) return;
+
+  const query: any = {
+    nickname: nickname.value,
+    color: selectedColor.value,
+    headIcon: selectedIcon.value
+  };
+
+  // Preserve host parameter if it exists in current URL
+  if (route.query.host) {
+    query.host = route.query.host;
+  }
+
   router.push({
     path: '/game',
-    query: {
-      nickname: nickname.value,
-      color: selectedColor.value,
-      headIcon: selectedIcon.value
-    }
+    query
   });
 }
 

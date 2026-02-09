@@ -5,6 +5,7 @@ const router = useRouter();
 const nickname = route.query.nickname as string;
 const color = route.query.color as string;
 const headIcon = route.query.headIcon as string || 'default';
+const hostKey = route.query.host as string || '';
 
 onMounted(() => {
     if (!nickname || !color) {
@@ -22,6 +23,7 @@ onMounted(() => {
         :nickname="nickname"
         :color="color"
         :head-icon="headIcon"
+        :host-key="hostKey"
        />
        <template #fallback>
          <div class="text-white">Loading Arena...</div>

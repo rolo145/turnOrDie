@@ -7,6 +7,7 @@ const props = defineProps<{
   nickname: string;
   color: string;
   headIcon?: string;
+  hostKey?: string;
 }>();
 
 const emit = defineEmits(['joined', 'dead']);
@@ -22,6 +23,8 @@ const isBoosting = ref(false);
 const isFull = ref(false);
 const fullMessage = ref('');
 const showControls = ref(false);
+const isHost = ref(false);
+const hostId = ref<string | null>(null);
 const { soundEnabled, toggleSound, playSfx, enableSound, startBgm, stopBgm } = useSfx();
 
 type PlayerTick = Omit<Player, 'trail'> & { trail?: Point[] };
@@ -86,15 +89,20 @@ onMounted(() => {
     myId.value = socket.value?.id || null;
     
     // Join logic
-    socket.value?.emit('join', { 
-      nickname: props.nickname, 
+    socket.value?.emit('join', {
+      nickname: props.nickname,
       color: props.color,
-      headIcon: props.headIcon || 'default'
+      headIcon: props.headIcon || 'default',
+      hostKey: props.hostKey
     });
   });
 
-  socket.value.on('joined', (data: { id: string, arena: { width: number, height: number } }) => {
+  socket.value.on('joined', (data: { id: string, arena: { width: number, height: number }, isHost?: boolean }) => {
       arenaSize.value = data.arena;
+      isHost.value = data.isHost || false;
+      if (isHost.value) {
+        console.log('👑 You are the host!');
+      }
       initCanvas();
   });
 
@@ -103,12 +111,13 @@ onMounted(() => {
       fullMessage.value = data.message;
   });
 
-  socket.value.on('tick', (data: { players: PlayerTick[] }) => {
+  socket.value.on('tick', (data: { players: PlayerTick[], hostId?: string }) => {
     const prevById = new Map(players.value.map(p => [p.id, p]));
     players.value = data.players.map(p => ({
       ...p,
       trail: p.trail ?? prevById.get(p.id)?.trail ?? [],
     }));
+    hostId.value = data.hostId || null;
     handleSfx();
     draw();
   });
@@ -128,11 +137,18 @@ onMounted(() => {
     else playSfx('eat', 0.85);
   });
   
-  socket.value.on('update', (data: { players: Player[], foods: Food[] }) => {
+  socket.value.on('update', (data: { players: Player[], foods: Food[], hostId?: string }) => {
       players.value = data.players;
       foods.value = data.foods || [];
+      hostId.value = data.hostId || null;
       handleSfx();
       draw();
+  });
+
+  socket.value.on('kicked', (data: { reason: string }) => {
+    console.log('You were kicked:', data.reason);
+    alert(`Kicked: ${data.reason}`);
+    navigateTo('/');
   });
 
   window.addEventListener('keydown', handleKeydown);
@@ -562,12 +578,24 @@ const myScore = computed(() => {
 
 function respawn() {
     if (socket.value) {
-        socket.value.emit('respawn', { 
-          nickname: props.nickname, 
+        socket.value.emit('respawn', {
+          nickname: props.nickname,
           color: props.color,
           headIcon: props.headIcon || 'default'
         });
     }
+}
+
+function kickAllPlayers() {
+    if (!isHost.value || !socket.value) {
+        console.warn('Only host can kick players');
+        return;
+    }
+
+    const confirm = window.confirm('Kick all players from the arena?');
+    if (!confirm) return;
+
+    socket.value.emit('host:kickAll');
 }
 </script>
 
@@ -579,11 +607,34 @@ function respawn() {
         <div class="flex flex-col gap-1">
             <div v-for="p in sortedPlayers" :key="p.id" class="flex items-center gap-2 text-sm">
                 <span class="w-3 h-3 rounded-full shadow-[0_0_8px]" :style="{ backgroundColor: p.color, boxShadow: `0 0 8px ${p.color}` }"></span>
-                <span :class="{ 'line-through text-gray-600': p.isDead, 'text-white font-bold': !p.isDead }">{{ p.nickname }}</span>
+                <span :class="{ 'line-through text-gray-600': p.isDead, 'text-white font-bold': !p.isDead }">
+                  {{ p.id === hostId ? '👑 ' : '' }}{{ p.nickname }}
+                </span>
                 <span class="text-gray-400 ml-auto">{{ p.score }}</span>
             </div>
             <div v-if="players.length === 0" class="text-gray-500 italic text-xs">Waiting for players...</div>
         </div>
+    </div>
+
+    <!-- Host Controls Panel -->
+    <div
+      v-if="isHost && !isDead"
+      class="absolute top-[200px] left-4 z-10 bg-gray-900/80 p-4 rounded-xl border border-amber-500 backdrop-blur pointer-events-auto"
+    >
+      <div class="flex items-center gap-2 mb-3">
+        <span class="text-xl">👑</span>
+        <h3 class="text-xs font-bold text-amber-400 uppercase">Host Controls</h3>
+      </div>
+      <UButton
+        size="sm"
+        color="error"
+        variant="solid"
+        block
+        @click="kickAllPlayers"
+        class="font-bold"
+      >
+        🚫 Kick All Players
+      </UButton>
     </div>
 
     <!-- Sound Toggle -->

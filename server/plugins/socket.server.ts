@@ -2,6 +2,8 @@ import { Server as SocketServer } from 'socket.io';
 import type { NitroApp } from 'nitropack';
 import { game } from '../utils/gameState';
 
+const HOST_KEY = process.env.HOST_KEY || 'defaultHostKey';
+
 export default defineNitroPlugin((nitroApp: NitroApp) => {
     const socketServer = new SocketServer({
         cors: {
@@ -23,31 +25,44 @@ export default defineNitroPlugin((nitroApp: NitroApp) => {
         }
     });
 
-    // Capacity check
-    socketServer.use((socket, next) => {
-        if (game.players.size >= game.maxPlayers) {
-            return next(new Error('Server is full! Max 10 players allowed.'));
-        }
-
-        next();
-    });
-
     socketServer.on('connection', (socket) => {
         console.log('Client connected:', socket.id);
 
-        socket.on('join', (data: { nickname: string; color: string; headIcon?: string }) => {
-            const success = game.addPlayer(socket.id, data.nickname, data.color, data.headIcon || 'default');
+        socket.on('join', (data: { nickname: string; color: string; headIcon?: string; hostKey?: string }) => {
+            // Check if host key matches
+            const isHostUser = data.hostKey === HOST_KEY;
 
-            if (!success) {
+            // Capacity check - allow host to join even when full
+            if (game.players.size >= game.maxPlayers && !isHostUser) {
                 socket.emit('full', { message: 'Server is full! Max 10 players allowed.' });
+                socket.disconnect(true);
                 return;
             }
 
-            socket.emit('joined', { id: socket.id, arena: game.arenaSize });
+            const success = game.addPlayer(socket.id, data.nickname, data.color, data.headIcon || 'default');
+
+            if (!success && !isHostUser) {
+                socket.emit('full', { message: 'Server is full! Max 10 players allowed.' });
+                socket.disconnect(true);
+                return;
+            }
+
+            // Set host if key matches
+            if (isHostUser) {
+                game.setHost(socket.id);
+                console.log(`👑 Host joined: ${socket.id} (${data.nickname})`);
+            }
+
+            socket.emit('joined', {
+                id: socket.id,
+                arena: game.arenaSize,
+                isHost: game.isHost(socket.id)
+            });
             // Broadcast update
             socketServer.emit('update', {
                 players: Array.from(game.players.values()),
-                foods: game.foods
+                foods: game.foods,
+                hostId: game.hostId
             });
         });
 
@@ -68,15 +83,49 @@ export default defineNitroPlugin((nitroApp: NitroApp) => {
             game.respawnPlayer(socket.id, data.nickname, data.color, data.headIcon || 'default');
             socketServer.emit('update', {
                 players: Array.from(game.players.values()),
-                foods: game.foods
+                foods: game.foods,
+                hostId: game.hostId
+            });
+        });
+
+        socket.on('host:kickAll', () => {
+            // Validate that the requester is the host
+            if (!game.isHost(socket.id)) {
+                console.warn(`⚠️  Unauthorized kick attempt from ${socket.id}`);
+                return;
+            }
+
+            console.log(`👑 Host ${socket.id} is kicking all players`);
+
+            // Get all player IDs except host
+            const playersToKick = Array.from(game.players.keys()).filter(id => id !== socket.id);
+
+            // Disconnect each player
+            playersToKick.forEach(playerId => {
+                const socketToKick = socketServer.sockets.sockets.get(playerId);
+                if (socketToKick) {
+                    socketToKick.emit('kicked', { reason: 'Host kicked all players' });
+                    socketToKick.disconnect(true);
+                }
+            });
+
+            console.log(`👑 Kicked ${playersToKick.length} player(s)`);
+
+            // Broadcast updated state
+            socketServer.emit('update', {
+                players: Array.from(game.players.values()),
+                foods: game.foods,
+                hostId: game.hostId
             });
         });
 
         socket.on('disconnect', () => {
+            console.log('Client disconnected:', socket.id);
             game.removePlayer(socket.id);
             socketServer.emit('update', {
                 players: Array.from(game.players.values()),
-                foods: game.foods
+                foods: game.foods,
+                hostId: game.hostId
             });
         });
     });
@@ -120,7 +169,7 @@ export default defineNitroPlugin((nitroApp: NitroApp) => {
                     speedMultiplier: p.speedMultiplier,
                     speedEffectUntil: p.speedEffectUntil,
                 }));
-                socketServer.emit('tick', { players });
+                socketServer.emit('tick', { players, hostId: game.hostId });
             }
 
             const now = Date.now();

@@ -8,6 +8,7 @@ export class GameState {
     maxPlayers = 10;
     isRunning = false;
     lastAteEvents: { playerId: string; type: string }[] = [];
+    hostId: string | null = null;
     private readonly maxTrailPoints = 600;
     private readonly trailCellSize = 24;
     private readonly trailCollisionRadiusSq = 64;
@@ -45,7 +46,22 @@ export class GameState {
     }
 
     removePlayer(id: string) {
+        if (this.hostId === id) {
+            this.clearHost();
+        }
         this.players.delete(id);
+    }
+
+    setHost(socketId: string): void {
+        this.hostId = socketId;
+    }
+
+    isHost(socketId: string): boolean {
+        return this.hostId === socketId;
+    }
+
+    clearHost(): void {
+        this.hostId = null;
     }
 
     respawnPlayer(id: string, nickname: string, color: string, headIcon: string = 'default') {
